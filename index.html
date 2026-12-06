@@ -542,6 +542,7 @@
     <div class="browse-card" id="browseSection"></div>
   </div>
 
+  <script src="/create-by-hyj/hyj-sync.js"></script>
   <script>
     const QUESTION_BANK = [
       // 1-1 全人健康與傳統養生 (P.6 - P.7)
@@ -860,14 +861,51 @@
       }
     ];
 
+    const WRONG_STORAGE_KEY = "qu2_hea_workbook_wrong_v1";
+    const QUIZ_SYNC_ID = "qu2-hea-workbook-";
+    const validQIds = new Set(QUESTION_BANK.map(q => q.id));
+
+    function loadWrongSet() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(WRONG_STORAGE_KEY) || "[]");
+        return Array.isArray(arr) ? new Set(arr.filter(id => validQIds.has(id))) : new Set();
+      } catch (e) { return new Set(); }
+    }
+
+    function loadDoneSet() {
+      try {
+        const all = JSON.parse(localStorage.getItem("hyj_local_done_v1") || "{}");
+        const arr = all[QUIZ_SYNC_ID];
+        return Array.isArray(arr) ? new Set(arr.filter(id => validQIds.has(id))) : new Set();
+      } catch (e) { return new Set(); }
+    }
+
     let currentMode = "sequential"; // sequential | random | wrong | browse
     let currentQueue = [];
     let currentIndex = 0;
     let correctCount = 0;
     let wrongCount = 0;
-    let wrongSet = new Set();
+    let wrongSet = loadWrongSet();
+    let doneSet = loadDoneSet();
     let userAnswers = {};
     let autoNextTimer = null;
+    let roundLogged = false;
+
+    function syncHeaProgressToCloud(immediate = false) {
+      if (!window.HYJ_SYNC) return;
+      window.HYJ_SYNC.pushQuizProgress(QUIZ_SYNC_ID, {
+        wrongIds: [...wrongSet].sort((a, b) => a - b),
+        doneIds: [...doneSet].sort((a, b) => a - b),
+        totalQuestions: QUESTION_BANK.length,
+        attemptCount: doneSet.size,
+        lastScope: document.getElementById("unitFilter").value || "all"
+      }, immediate);
+    }
+
+    function saveWrongSet() {
+      try { localStorage.setItem(WRONG_STORAGE_KEY, JSON.stringify([...wrongSet].sort((a, b) => a - b))); } catch (e) {}
+      syncHeaProgressToCloud(false);
+    }
 
     function shuffleArray(arr) {
       const copy = [...arr];
@@ -947,6 +985,7 @@
       correctCount = 0;
       wrongCount = 0;
       userAnswers = {};
+      roundLogged = false;
 
       updateStats();
       renderCurrentQuestion();
@@ -1069,16 +1108,22 @@
         chosenOrigIdx: chosenOpt.origIdx,
         isCorrect
       };
+      doneSet.add(qItem.id);
 
+      let wrongChanged = false;
       if (isCorrect) {
         correctCount++;
         if (currentMode === "wrong") {
           wrongSet.delete(qItem.id);
+          wrongChanged = true;
         }
       } else {
         wrongCount++;
         wrongSet.add(qItem.id);
+        wrongChanged = true;
       }
+      if (wrongChanged) saveWrongSet();
+      else syncHeaProgressToCloud(false);
 
       renderCurrentQuestion();
 
@@ -1122,6 +1167,19 @@
       retryBtn.style.display = wrongSet.size > 0 ? "inline-flex" : "none";
       retryBtn.textContent = `🎯 錯題重練 (${wrongSet.size})`;
       updateStats();
+      if (!roundLogged) {
+        roundLogged = true;
+        syncHeaProgressToCloud(true);
+        if (window.HYJ_SYNC) {
+          window.HYJ_SYNC.logPractice({
+            quizId: QUIZ_SYNC_ID,
+            mode: currentMode,
+            scope: document.getElementById("unitFilter").value || "all",
+            correct: correctCount,
+            wrong: wrongCount
+          });
+        }
+      }
     }
 
     function switchToBrowse() {
@@ -1198,6 +1256,28 @@
 
     // Initialize
     startQuiz("sequential");
+    if (window.HYJ_SYNC) {
+      window.HYJ_SYNC.attachQuiz({
+        quizId: QUIZ_SYNC_ID,
+        getSnapshot: () => ({
+          wrongIds: [...wrongSet].sort((a, b) => a - b),
+          doneIds: [...doneSet].sort((a, b) => a - b),
+          totalQuestions: QUESTION_BANK.length,
+          attemptCount: doneSet.size,
+          lastScope: document.getElementById("unitFilter").value || "all"
+        }),
+        onCloudUpdate: (entry) => {
+          if (Array.isArray(entry.wrongIds)) {
+            wrongSet = new Set(entry.wrongIds.filter(id => validQIds.has(id)));
+            try { localStorage.setItem(WRONG_STORAGE_KEY, JSON.stringify([...wrongSet].sort((a, b) => a - b))); } catch (e) {}
+          }
+          if (Array.isArray(entry.doneIds)) {
+            doneSet = new Set(entry.doneIds.filter(id => validQIds.has(id)));
+          }
+          updateWrongCountBadge();
+        }
+      });
+    }
   </script>
 </body>
 </html>
