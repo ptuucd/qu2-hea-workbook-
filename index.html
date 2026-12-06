@@ -542,7 +542,7 @@
     <div class="browse-card" id="browseSection"></div>
   </div>
 
-  <script src="/create-by-hyj/hyj-sync.js"></script>
+  <script src="/create-by-hyj/hyj-sync.js?v=3"></script>
   <script>
     const QUESTION_BANK = [
       // 1-1 全人健康與傳統養生 (P.6 - P.7)
@@ -890,21 +890,39 @@
     let userAnswers = {};
     let autoNextTimer = null;
     let roundLogged = false;
+    let heaBooted = false;
 
-    function syncHeaProgressToCloud(immediate = false) {
-      if (!window.HYJ_SYNC) return;
-      window.HYJ_SYNC.pushQuizProgress(QUIZ_SYNC_ID, {
+    function getHeaCursor() {
+      const qItem = currentQueue[currentIndex];
+      const list = currentMode === "browse" ? getFilteredQuestions() : currentQueue;
+      return {
+        scope: document.getElementById("unitFilter").value || "all",
+        mode: currentMode || "sequential",
+        idx: currentMode === "browse" ? 0 : Math.max(0, Number(currentIndex || 0)),
+        qid: qItem ? qItem.id : "",
+        deckLen: list.length || QUESTION_BANK.length
+      };
+    }
+
+    function buildHeaSnapshot(userInteracted = false) {
+      return {
         wrongIds: [...wrongSet].sort((a, b) => a - b),
         doneIds: [...doneSet].sort((a, b) => a - b),
         totalQuestions: QUESTION_BANK.length,
         attemptCount: doneSet.size,
-        lastScope: document.getElementById("unitFilter").value || "all"
-      }, immediate);
+        cursor: getHeaCursor(),
+        userInteracted: !!userInteracted
+      };
+    }
+
+    function syncHeaProgressToCloud(immediate = false, userInteracted = false) {
+      if (!window.HYJ_SYNC) return;
+      window.HYJ_SYNC.pushQuizProgress(QUIZ_SYNC_ID, buildHeaSnapshot(userInteracted), immediate);
     }
 
     function saveWrongSet() {
       try { localStorage.setItem(WRONG_STORAGE_KEY, JSON.stringify([...wrongSet].sort((a, b) => a - b))); } catch (e) {}
-      syncHeaProgressToCloud(false);
+      syncHeaProgressToCloud(false, true);
     }
 
     function shuffleArray(arr) {
@@ -952,7 +970,7 @@
       if (mode === "browse") document.getElementById("modeBrowse").classList.add("active");
     }
 
-    function startQuiz(mode) {
+    function startQuiz(mode, skipCloudSync = false) {
       if (autoNextTimer) clearTimeout(autoNextTimer);
       if (mode === "wrong" && wrongSet.size === 0) {
         alert("目前還沒有答錯的題目喔！先去順序或隨機模式刷題吧！");
@@ -989,11 +1007,13 @@
 
       updateStats();
       renderCurrentQuestion();
+      if (heaBooted && !skipCloudSync) syncHeaProgressToCloud(false, true);
     }
 
     function restartCurrentMode() {
       if (currentMode === "browse") {
         renderBrowseView();
+        if (heaBooted) syncHeaProgressToCloud(false, true);
       } else {
         startQuiz(currentMode);
       }
@@ -1123,7 +1143,7 @@
         wrongChanged = true;
       }
       if (wrongChanged) saveWrongSet();
-      else syncHeaProgressToCloud(false);
+      else syncHeaProgressToCloud(false, true);
 
       renderCurrentQuestion();
 
@@ -1139,6 +1159,7 @@
       if (currentIndex > 0) {
         currentIndex--;
         renderCurrentQuestion();
+        syncHeaProgressToCloud(false, true);
       }
     }
 
@@ -1146,6 +1167,7 @@
       if (currentIndex < currentQueue.length - 1) {
         currentIndex++;
         renderCurrentQuestion();
+        syncHeaProgressToCloud(false, true);
       } else {
         currentIndex = currentQueue.length;
         showResultScreen();
@@ -1169,7 +1191,7 @@
       updateStats();
       if (!roundLogged) {
         roundLogged = true;
-        syncHeaProgressToCloud(true);
+        syncHeaProgressToCloud(true, true);
         if (window.HYJ_SYNC) {
           window.HYJ_SYNC.logPractice({
             quizId: QUIZ_SYNC_ID,
@@ -1182,7 +1204,7 @@
       }
     }
 
-    function switchToBrowse() {
+    function switchToBrowse(skipCloudSync = false) {
       if (autoNextTimer) clearTimeout(autoNextTimer);
       currentMode = "browse";
       setActiveTab("browse");
@@ -1193,6 +1215,7 @@
       document.getElementById("browseTogglesRow").style.display = "flex";
 
       renderBrowseView();
+      if (heaBooted && !skipCloudSync) syncHeaProgressToCloud(false, true);
     }
 
     function renderBrowseView() {
@@ -1255,24 +1278,50 @@
     });
 
     // Initialize
-    startQuiz("sequential");
+    startQuiz("sequential", true);
+    heaBooted = true;
     if (window.HYJ_SYNC) {
       window.HYJ_SYNC.attachQuiz({
         quizId: QUIZ_SYNC_ID,
-        getSnapshot: () => ({
-          wrongIds: [...wrongSet].sort((a, b) => a - b),
-          doneIds: [...doneSet].sort((a, b) => a - b),
-          totalQuestions: QUESTION_BANK.length,
-          attemptCount: doneSet.size,
-          lastScope: document.getElementById("unitFilter").value || "all"
-        }),
-        onCloudUpdate: (entry) => {
+        getSnapshot: () => buildHeaSnapshot(false),
+        onCloudUpdate: (entry, meta) => {
           if (Array.isArray(entry.wrongIds)) {
             wrongSet = new Set(entry.wrongIds.filter(id => validQIds.has(id)));
             try { localStorage.setItem(WRONG_STORAGE_KEY, JSON.stringify([...wrongSet].sort((a, b) => a - b))); } catch (e) {}
           }
           if (Array.isArray(entry.doneIds)) {
             doneSet = new Set(entry.doneIds.filter(id => validQIds.has(id)));
+          }
+          if (meta && meta.allowCursorRestore && meta.cursor) {
+            const cur = meta.cursor;
+            const unitSel = document.getElementById("unitFilter");
+            const validScopes = [...unitSel.options].map(o => o.value);
+            const validScope = cur.scope && validScopes.includes(cur.scope) ? cur.scope : "";
+            let validMode = cur.mode && ["sequential", "random", "wrong", "browse"].includes(cur.mode) ? cur.mode : "";
+            if (validMode === "wrong" && wrongSet.size === 0) validMode = "sequential";
+            const curItem = currentQueue[currentIndex];
+            const curQid = curItem ? String(curItem.id) : "";
+            const targetQid = cur.qid ? String(cur.qid) : "";
+            const diffScope = validScope && validScope !== (unitSel.value || "all");
+            const diffMode = validMode && validMode !== currentMode;
+            const diffPos = (cur.idx > 0 && cur.idx !== currentIndex) || (targetQid && targetQid !== curQid);
+            if (diffScope || diffMode || diffPos) {
+              if (validScope) unitSel.value = validScope;
+              const nextMode = validMode || currentMode;
+              if (nextMode === "browse") {
+                switchToBrowse(true);
+              } else {
+                startQuiz(nextMode, true);
+                if (currentQueue.length > 0) {
+                  let targetIdx = targetQid ? currentQueue.findIndex(item => String(item.id) === targetQid) : -1;
+                  if (targetIdx < 0 && Number.isFinite(cur.idx)) {
+                    targetIdx = Math.max(0, Math.min(currentQueue.length - 1, cur.idx));
+                  }
+                  if (targetIdx >= 0) currentIndex = targetIdx;
+                  renderCurrentQuestion();
+                }
+              }
+            }
           }
           updateWrongCountBadge();
         }
