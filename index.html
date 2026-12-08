@@ -1268,10 +1268,13 @@
 
     // Keyboard shortcuts
     window.addEventListener("keydown", (e) => {
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
+      if (!e.key) return;
       if (currentMode === "browse") return;
       if (document.getElementById("questionCard").style.display === "none") return;
 
-      const key = e.key.toUpperCase();
+      const key = String(e.key).toUpperCase();
       if (["1", "A"].includes(key)) selectOption(0);
       if (["2", "B"].includes(key)) selectOption(1);
       if (["3", "C"].includes(key)) selectOption(2);
