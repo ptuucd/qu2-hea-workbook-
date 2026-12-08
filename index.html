@@ -542,7 +542,7 @@
     <div class="browse-card" id="browseSection"></div>
   </div>
 
-  <script src="/create-by-hyj/hyj-sync.js?v=3"></script>
+  <script src="/create-by-hyj/hyj-sync.js?v=5"></script>
   <script>
     const QUESTION_BANK = [
       // 1-1 全人健康與傳統養生 (P.6 - P.7)
@@ -1129,6 +1129,15 @@
         isCorrect
       };
       doneSet.add(qItem.id);
+      if (window.HYJ_SYNC && window.HYJ_SYNC.recordAnswer) {
+        window.HYJ_SYNC.recordAnswer({
+          quizId: QUIZ_SYNC_ID,
+          qid: qItem.id,
+          isCorrect,
+          scope: currentMode === "wrong" ? "wrong" : (document.getElementById("unitFilter").value || "all"),
+          mode: currentMode
+        });
+      }
 
       let wrongChanged = false;
       if (isCorrect) {
