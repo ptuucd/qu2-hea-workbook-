@@ -129,6 +129,20 @@
       background: var(--primary-hover);
     }
 
+    .btn-danger-outline {
+      color: #b91c1c;
+      border-color: #fecaca;
+      background: #fff;
+    }
+    .btn-danger-outline:hover {
+      background: #fef2f2;
+      border-color: #f87171;
+    }
+    .btn-xs {
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      border-radius: 999px;
+    }
     .btn-warning {
       background: var(--warning-bg);
       color: #92400e;
@@ -475,7 +489,10 @@
           <label><input type="checkbox" id="shuffleOptsToggle" onchange="restartCurrentMode()"> 隨機打亂 (A)(B)(C)(D) 選項順序</label>
           <label><input type="checkbox" id="autoNextToggle" checked> 答對後自動跳下一題</label>
         </div>
-        <button class="btn" onclick="restartCurrentMode()">🔄 重新開始本輪</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" onclick="restartCurrentMode()">🔄 重新開始本輪</button>
+          <button class="btn btn-danger-outline" id="clearWrongBtn" onclick="clearAllWrong()">🗑️ 清空錯題本</button>
+        </div>
       </div>
 
       <div class="control-row" id="browseTogglesRow" style="display:none;">
@@ -513,7 +530,10 @@
       <div class="quiz-card" id="questionCard">
         <div class="q-meta">
           <span class="badge" id="qUnitBadge">1-1</span>
-          <span class="q-counter" id="qOriginalNo">課本題號：第 1 題</span>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <span class="q-counter" id="qOriginalNo">課本題號：第 1 題</span>
+            <button type="button" class="btn btn-xs" id="toggleWrongBtn" onclick="toggleCurrentWrong()">+ 加入錯題本</button>
+          </div>
         </div>
         <div class="q-text" id="qText">題目載入中...</div>
         <div class="options-list" id="optionsList"></div>
@@ -522,7 +542,7 @@
 
         <div class="nav-actions">
           <button class="btn" id="prevBtn" onclick="prevQuestion()">⬅️ 上一題</button>
-          <div style="font-size: 0.82rem; color: var(--muted);">提示：可按鍵盤 1~4 作答、Enter 下一題</div>
+          <div style="font-size: 0.82rem; color: var(--muted);">提示：可按鍵盤 1~4 作答、← / → 切換題目</div>
           <button class="btn btn-primary" id="nextBtn" onclick="nextQuestion()">下一題 ➡️</button>
         </div>
       </div>
@@ -542,7 +562,7 @@
     <div class="browse-card" id="browseSection"></div>
   </div>
 
-  <script src="/create-by-hyj/hyj-sync.js?v=5"></script>
+  <script src="/create-by-hyj/hyj-sync.js?v=12"></script>
   <script>
     const QUESTION_BANK = [
       // 1-1 全人健康與傳統養生 (P.6 - P.7)
@@ -936,6 +956,62 @@
 
     function updateWrongCountBadge() {
       document.getElementById("wrongCountBtn").textContent = wrongSet.size;
+      const clearBtn = document.getElementById("clearWrongBtn");
+      if (clearBtn) clearBtn.disabled = wrongSet.size === 0;
+    }
+
+    function updateToggleWrongBtn(qItem) {
+      const btn = document.getElementById("toggleWrongBtn");
+      if (!btn || !qItem) return;
+      if (wrongSet.has(qItem.id)) {
+        btn.textContent = "✓ 手動移出錯題本";
+        btn.className = "btn btn-xs btn-danger-outline";
+      } else {
+        btn.textContent = "+ 加入錯題本";
+        btn.className = "btn btn-xs";
+      }
+    }
+
+    function toggleCurrentWrong() {
+      const qItem = currentQueue[currentIndex];
+      if (!qItem) return;
+      if (wrongSet.has(qItem.id)) {
+        wrongSet.delete(qItem.id);
+        if (currentMode === "wrong") {
+          if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
+          currentQueue = currentQueue.filter(it => it.id !== qItem.id);
+          if (currentQueue.length === 0) {
+            saveWrongSet();
+            updateWrongCountBadge();
+            alert("錯題本已清空，即將返回順序模式！");
+            startQuiz("sequential");
+            return;
+          }
+          if (currentIndex >= currentQueue.length) currentIndex = currentQueue.length - 1;
+          saveWrongSet();
+          renderCurrentQuestion();
+          return;
+        }
+      } else {
+        wrongSet.add(qItem.id);
+      }
+      saveWrongSet();
+      updateToggleWrongBtn(qItem);
+      updateStats();
+    }
+
+    function clearAllWrong() {
+      if (wrongSet.size === 0) return;
+      if (!confirm(`確定要清空錯題本內的全部 ${wrongSet.size} 題嗎？此操作無法復原。`)) return;
+      wrongSet.clear();
+      saveWrongSet();
+      updateWrongCountBadge();
+      if (currentMode === "wrong") {
+        startQuiz("sequential");
+      } else {
+        updateToggleWrongBtn(currentQueue[currentIndex]);
+        updateStats();
+      }
     }
 
     function getFilteredQuestions() {
@@ -1057,6 +1133,7 @@
       document.getElementById("qUnitBadge").textContent = qItem.unitName;
       document.getElementById("qOriginalNo").textContent = `單元第 ${qItem.qNo} 題（總題號 #${qItem.id}）`;
       document.getElementById("qText").textContent = `${currentIndex + 1}. ${qItem.q}`;
+      updateToggleWrongBtn(qItem);
 
       const optionsList = document.getElementById("optionsList");
       optionsList.innerHTML = "";
@@ -1069,7 +1146,7 @@
         btn.className = "option-btn";
         btn.innerHTML = `
           <span class="option-key">${labels[idx]}</span>
-          <span>${opt.text}</span>
+          <span>${escapeHtml(opt.text)}</span>
         `;
 
         if (prevRecord !== undefined) {
@@ -1111,17 +1188,18 @@
       fb.className = `feedback-box show ${isCorrect ? "ok" : "err"}`;
       fb.innerHTML = `
         <div style="font-weight:800; margin-bottom:4px;">
-          ${isCorrect ? "✅ 答對了！" : `❌ 答錯了！正確答案為 (${ansLetter}) ${qItem.options[qItem.answer]}`}
+          ${isCorrect ? "✅ 答對了！" : `❌ 答錯了！正確答案為 (${ansLetter}) ${escapeHtml(qItem.options[qItem.answer])}`}
         </div>
-        <div>💡 解析與筆記：${qItem.note}</div>
+        <div>💡 解析與筆記：${escapeHtml(qItem.note)}</div>
       `;
     }
 
     function selectOption(displayIdx) {
       const qItem = currentQueue[currentIndex];
-      if (userAnswers[qItem.id] !== undefined) return;
+      if (!qItem || userAnswers[qItem.id] !== undefined) return;
 
       const chosenOpt = qItem.mappedOptions[displayIdx];
+      if (!chosenOpt) return;
       const isCorrect = isAnswerCorrect(qItem, chosenOpt.origIdx);
 
       userAnswers[qItem.id] = {
@@ -1142,10 +1220,6 @@
       let wrongChanged = false;
       if (isCorrect) {
         correctCount++;
-        if (currentMode === "wrong") {
-          wrongSet.delete(qItem.id);
-          wrongChanged = true;
-        }
       } else {
         wrongCount++;
         wrongSet.add(qItem.id);
@@ -1184,6 +1258,10 @@
     }
 
     function showResultScreen() {
+      if (autoNextTimer) {
+        clearTimeout(autoNextTimer);
+        autoNextTimer = null;
+      }
       document.getElementById("questionCard").style.display = "none";
       const resultCard = document.getElementById("resultCard");
       resultCard.style.display = "block";
@@ -1205,7 +1283,7 @@
           window.HYJ_SYNC.logPractice({
             quizId: QUIZ_SYNC_ID,
             mode: currentMode,
-            scope: document.getElementById("unitFilter").value || "all",
+            scope: currentMode === "wrong" ? "wrong" : (document.getElementById("unitFilter").value || "all"),
             correct: correctCount,
             wrong: wrongCount
           });
@@ -1237,7 +1315,7 @@
           const isAns = Array.isArray(q.altAnswers)
             ? q.altAnswers.includes(idx)
             : idx === q.answer;
-          return `<div class="browse-opt ${isAns ? "ans" : ""}">(${labels[idx]}) ${optText}</div>`;
+          return `<div class="browse-opt ${isAns ? "ans" : ""}">(${labels[idx]}) ${escapeHtml(optText)}</div>`;
         }).join("");
 
         return `
@@ -1246,9 +1324,9 @@
               <span class="badge">${q.unitName} - 第 ${q.qNo} 題</span>
               <span class="q-counter">總題號 #${q.id}</span>
             </div>
-            <div style="font-weight:700; font-size:1.05rem;">${q.id}. ${q.q}</div>
+            <div style="font-weight:700; font-size:1.05rem;">${q.id}. ${escapeHtml(q.q)}</div>
             <div class="browse-opts">${optsHtml}</div>
-            <div class="browse-note">💡 ${q.note}</div>
+            <div class="browse-note">💡 ${escapeHtml(q.note)}</div>
           </div>
         `;
       }).join("");
@@ -1267,10 +1345,15 @@
     }
 
     // Keyboard shortcuts
+    function escapeHtml(str) {
+      return String(str === null || str === undefined ? "" : str).replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[m]));
+    }
+
     window.addEventListener("keydown", (e) => {
+      if (!e.key) return;
+      if (["hyj-auth-modal", "hyj-lb-modal", "hyj-notice-modal"].some(id => { const el = document.getElementById(id); return el && el.style.display === "flex"; })) return;
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target && e.target.isContentEditable)) return;
-      if (!e.key) return;
       if (currentMode === "browse") return;
       if (document.getElementById("questionCard").style.display === "none") return;
 
@@ -1279,7 +1362,7 @@
       if (["2", "B"].includes(key)) selectOption(1);
       if (["3", "C"].includes(key)) selectOption(2);
       if (["4", "D"].includes(key)) selectOption(3);
-      if (e.key === "ArrowRight" || e.key === "Enter") {
+      if (e.key === "ArrowRight") {
         e.preventDefault();
         nextQuestion();
       }
